@@ -2,10 +2,29 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Loader2, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileImage, Loader2, Upload, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { analyzeScan, getScan, type ScanAnalysis } from "@/lib/api";
+
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp"]);
+
+function isImageFile(file: File) {
+  if (IMAGE_TYPES.has(file.type)) return true;
+  const name = file.name.toLowerCase();
+  return name.endsWith(".png") || name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".webp");
+}
+
+function isDicomFile(file: File) {
+  const name = file.name.toLowerCase();
+  return name.endsWith(".dcm") || name.endsWith(".dicom");
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function AnalyzeContent() {
   const router = useRouter();
@@ -13,10 +32,22 @@ function AnalyzeContent() {
   const existingScanId = searchParams.get("scan");
 
   const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [patientId, setPatientId] = useState("");
   const [result, setResult] = useState<ScanAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!file || !isImageFile(file)) {
+      setPreviewUrl(null);
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   useEffect(() => {
     if (!existingScanId) return;
@@ -26,6 +57,12 @@ function AnalyzeContent() {
       .catch(() => setError("Scan not found."))
       .finally(() => setLoading(false));
   }, [existingScanId]);
+
+  function handleFileChange(selected: File | null) {
+    setFile(selected);
+    setError(null);
+    if (!existingScanId) setResult(null);
+  }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -78,21 +115,75 @@ function AnalyzeContent() {
 
           <label className="mt-6 block">
             <span className="text-sm font-medium">CT scan file</span>
-            <div className="mt-2 flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-[var(--hairline)] bg-[var(--pale-blue)] px-6 py-12 text-center">
-              <Upload className="h-8 w-8 text-[var(--action-blue)]" />
-              <p className="mt-3 text-sm text-[var(--body-muted)]">
-                DICOM (.dcm), PNG, JPEG, or NIfTI
-              </p>
-              <input
-                type="file"
-                accept=".dcm,.dicom,.png,.jpg,.jpeg,.nii,.nii.gz"
-                className="mt-4 text-sm"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-              {file && (
-                <p className="mt-3 text-sm font-medium text-[var(--ink)]">{file.name}</p>
+            <div className="mt-2 overflow-hidden rounded-lg border-2 border-dashed border-[var(--hairline)] bg-[var(--pale-blue)]">
+              {file && previewUrl ? (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => handleFileChange(null)}
+                    className="absolute right-3 top-3 z-10 rounded-full bg-black/60 p-1.5 text-white transition hover:bg-black/80"
+                    aria-label="Remove file"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewUrl}
+                    alt={`Preview of ${file.name}`}
+                    className="max-h-80 w-full object-contain bg-black/5"
+                  />
+                  <div className="border-t border-[var(--hairline)] bg-white px-4 py-3 text-left">
+                    <p className="text-sm font-medium text-[var(--ink)]">{file.name}</p>
+                    <p className="text-xs text-[var(--muted)]">{formatFileSize(file.size)}</p>
+                  </div>
+                </div>
+              ) : file ? (
+                <div className="flex flex-col items-center px-6 py-12 text-center">
+                  <FileImage className="h-10 w-10 text-[var(--action-blue)]" />
+                  <p className="mt-3 text-sm font-medium text-[var(--ink)]">{file.name}</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">{formatFileSize(file.size)}</p>
+                  <p className="mt-3 max-w-xs text-sm text-[var(--body-muted)]">
+                    {isDicomFile(file)
+                      ? "DICOM preview is not supported in the browser. The file is ready for analysis."
+                      : "NIfTI preview is not supported in the browser. The file is ready for analysis."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleFileChange(null)}
+                    className="mt-4 text-sm text-[var(--action-blue)] hover:underline"
+                  >
+                    Remove file
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center px-6 py-12 text-center">
+                  <Upload className="h-8 w-8 text-[var(--action-blue)]" />
+                  <p className="mt-3 text-sm text-[var(--body-muted)]">
+                    DICOM (.dcm), PNG, JPEG, or NIfTI
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">
+                    PNG / JPEG files can be previewed before analysis
+                  </p>
+                  <input
+                    type="file"
+                    accept=".dcm,.dicom,.png,.jpg,.jpeg,.nii,.nii.gz,image/png,image/jpeg"
+                    className="mt-4 text-sm"
+                    onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
+                  />
+                </div>
               )}
             </div>
+            {file && (
+              <label className="mt-3 inline-flex cursor-pointer text-sm text-[var(--action-blue)] hover:underline">
+                Replace file
+                <input
+                  type="file"
+                  accept=".dcm,.dicom,.png,.jpg,.jpeg,.nii,.nii.gz,image/png,image/jpeg"
+                  className="sr-only"
+                  onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
+                />
+              </label>
+            )}
           </label>
 
           {error && (
